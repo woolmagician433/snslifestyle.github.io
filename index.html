@@ -997,24 +997,34 @@
       });
     }
 
-    async function sendWebhook(payload) {
+        async function sendWebhook(payload) {
       try {
-        await fetch(storeConfig.webhookUrl, {
+        const res = await fetch(storeConfig.webhookUrl, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(payload)
         });
-      } catch (e) {}
+        let data = null;
+        try { data = await res.json(); } catch (_) {}
+        return { ok: res.ok, status: res.status, data };
+      } catch (e) {
+        return { ok: false, status: 0, error: e && e.message ? e.message : "Network error" };
+      }
     }
 
-    async function cancelOrder(orderId, email) {
+        async function cancelOrder(orderId, email) {
       const target = state.orders.find(o => o.orderId.toUpperCase() === orderId.toUpperCase());
-      await sendWebhook({
+      const res = await sendWebhook({
         action: "cancel_preorder",
-        orderId,
-        email,
+        orderId: String(orderId || "").trim().toUpperCase(),
+        contact: String(email || "").trim(),
+        reason: "Customer requested cancellation",
         cancelledAt: new Date().toISOString()
       });
+      if (!res.ok) {
+        showToast(res.data && res.data.error ? res.data.error : "Could not cancel right now");
+        return;
+      }
       if (target) {
         target.status = "Cancelled";
         saveOrders();
@@ -1022,6 +1032,7 @@
       renderOrderHistory();
       showToast(`Cancelled ${orderId}`);
     }
+
 
     function openBagDrawer() {
       closeManageDrawer();
@@ -1131,24 +1142,28 @@
       const summary = items.map(i => `${i.shortName} (${i.size}) ×${i.qty}`).join(", ");
       const email = String(fd.get("email") || "").trim();
 
-      const payload = {
-        action: "create_order",
+            const payload = {
         orderId,
         customerName: String(fd.get("fullName") || "").trim(),
-        email,
         phone: String(fd.get("phone") || "").trim(),
+        email,
         address: String(fd.get("address") || "").trim(),
-        paymentMethod: "COD",
-        productName: summary,
-        totalQuantity: qtyTotal,
-        totalAmount: total,
-        items,
-        createdAt: new Date().toISOString()
+        payment: "Cash on Delivery (COD)",
+        items: summary,
+        totalUnits: qtyTotal,
+        totalAmount: `₹${total}`
       };
 
-      await sendWebhook(payload);
+      const res = await sendWebhook(payload);
+      if (!res.ok) {
+        submitBtn.disabled = false;
+        submitBtn.textContent = `Place Order — ₹${total} (COD)`;
+        showToast(res.data && res.data.error ? res.data.error : "Server waking up — please tap again");
+        return;
+      }
 
-      state.orders.unshift({ orderId, email, summary, total, status: "Confirmed", createdAt: payload.createdAt });
+      state.orders.unshift({ orderId, email, summary, total, status: "Confirmed", createdAt: new Date().toISOString() });
+
       saveOrders();
       state.bag = [];
       saveBag();
